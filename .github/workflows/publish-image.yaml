@@ -1,0 +1,174 @@
+name: Build and publish image
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      log_miner:
+        description: Build log-miner (non-main branches)
+        type: boolean
+        default: false
+        required: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  discover:
+    name: Select apps
+    runs-on: ubuntu-latest
+    outputs:
+      apps: ${{ steps.apps.outputs.apps }}
+      has_apps: ${{ steps.apps.outputs.has_apps }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Discover versioned apps
+        id: apps
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SELECT_LOG_MINER: ${{ inputs.log_miner }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF_TYPE" != "branch" ]]; then
+            echo "Select a branch when running this workflow." >&2
+            exit 1
+          fi
+
+          apps='[]'
+          while IFS= read -r -d '' version_file; do
+            directory="${version_file%/VERSION}"
+            app="${directory##*/}"
+            if [[ ! -f "$directory/Dockerfile" ]]; then
+              echo "Missing Dockerfile for $directory" >&2
+              exit 1
+            fi
+            if [[ ! "$app" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+              echo "Invalid image name for $directory" >&2
+              exit 1
+            fi
+            if [[ "$REF_NAME" != main ]]; then
+              # Add a checkbox and selection here when another app is introduced.
+              case "$directory" in
+                projects/log/log-miner) [[ "$SELECT_LOG_MINER" == true ]] || continue ;;
+                *) continue ;;
+              esac
+            fi
+            if jq -e --arg app "$app" 'any(.[]; .name == $app)' <<< "$apps" > /dev/null; then
+              echo "Duplicate app name: $app" >&2
+              exit 1
+            fi
+            apps="$(jq -c --arg name "$app" --arg path "$directory" \
+              '. + [{name: $name, path: $path}]' <<< "$apps")"
+          done < <(find projects -type f -name VERSION -print0 | sort -z)
+
+          if [[ "$REF_NAME" != main && "$apps" == '[]' ]]; then
+            echo "Select at least one available app to build." >&2
+            exit 1
+          fi
+          echo "apps=$apps" >> "$GITHUB_OUTPUT"
+          if [[ "$apps" == '[]' ]]; then
+            echo 'has_apps=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'has_apps=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    name: Build ${{ matrix.app.name }}
+    needs: discover
+    if: needs.discover.outputs.has_apps == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-image-${{ github.repository }}-${{ matrix.app.name }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.discover.outputs.apps) }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Determine image and tag
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+          APP_NAME: ${{ matrix.app.name }}
+          APP_PATH: ${{ matrix.app.path }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="$(cat "$APP_PATH/VERSION")"
+          if [[ "$REF_NAME" != main ]]; then
+            tag="${tag}-dev-$(git rev-parse --short=7 HEAD)"
+          fi
+          if [[ ! "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "Invalid Docker image tag in $APP_PATH/VERSION: $tag" >&2
+            exit 1
+          fi
+          echo "repository=${REPOSITORY,,}/${APP_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether release tag exists
+        id: check
+        if: github.ref_name == 'main'
+        env:
+          IMAGE_REPOSITORY: ${{ steps.image.outputs.repository }}
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          token_status="$(curl --silent --show-error --get --output "$response_file" \
+            --write-out '%{http_code}' --user "$REGISTRY_USER:$REGISTRY_PASSWORD" \
+            --data-urlencode 'service=ghcr.io' \
+            --data-urlencode "scope=repository:${IMAGE_REPOSITORY}:pull" \
+            https://ghcr.io/token)"
+          if [[ "$token_status" == 403 ]]; then
+            # GHCR returns 403 both for missing packages and inaccessible packages.
+            # Attempting a push allows first publication; GHCR enforces package permissions.
+            echo "::warning::GHCR package is missing or inaccessible; attempting publication."
+            echo 'exists=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$token_status" != 200 ]]; then
+            echo "Unable to obtain GHCR token (HTTP $token_status)." >&2
+            exit 1
+          fi
+          token="$(jq -er '.token' "$response_file")"
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --head -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+            "https://ghcr.io/v2/${IMAGE_REPOSITORY}/manifests/${IMAGE_TAG}")"
+          case "$status" in
+            200) echo "exists=true" >> "$GITHUB_OUTPUT"; echo "Release tag already exists; skipping." ;;
+            404) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Unable to check release tag (HTTP $status)." >&2; exit 1 ;;
+          esac
+
+      - name: Set up Docker Buildx
+        if: github.ref_name != 'main' || steps.check.outputs.exists == 'false'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.ref_name != 'main' || steps.check.outputs.exists == 'false'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build and push image
+        if: github.ref_name != 'main' || steps.check.outputs.exists == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.app.path }}
+          push: true
+          tags: ghcr.io/${{ steps.image.outputs.repository }}:${{ steps.image.outputs.tag }}

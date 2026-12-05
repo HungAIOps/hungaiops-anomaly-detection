@@ -1,0 +1,41 @@
+# Shared defaults for both roles. Pass --config config.yaml when starting a process.
+# Environment variables prefixed LOGMINER_ override these values; --role overrides role.
+role: worker
+
+# Use kafka:29092 and redis://redis:6379/0 inside the supplied Compose network.
+kafka_brokers: localhost:9092
+raw_topic: raw-logs
+miss_topic: log-misses
+worker_group: log-miner-workers
+learner_group: log-miner-learners
+redis_url: redis://localhost:6379/0
+
+# The current key layout supports one-minute buckets only.
+bucket_seconds: 60
+ttl_seconds: 691200  # 8 days
+batch_size: 500
+batch_seconds: 1
+mine_levels: [UNKNOWN, INFO, WARN, WARNING, ERROR, CRITICAL, FATAL]
+
+# Set to a YAML file containing Drain3 regex_pattern/mask_with rules, or null for defaults.
+masking_file: null
+state_sync_interval_seconds: 5
+full_search_strategy: fallback
+snapshot_interval_seconds: 60
+
+drain:
+  sim_th: 0.4
+  depth: 4
+  max_children: 100
+  max_clusters: 1000
+
+# Override any of the drain settings for individual services, for example:
+# service_overrides:
+#   payment-service:
+#     sim_th: 0.6
+#     max_clusters: 2000
+service_overrides: {}
+
+template_retire_after_seconds: 604800  # 7 days
+retire_sweep_interval_seconds: 3600
+metrics_port: 8000
