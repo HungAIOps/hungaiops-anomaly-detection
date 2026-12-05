@@ -1,9 +1,11 @@
 """Polling of learner state versions."""
+
 from . import metrics
 
 
 class StateSync:
     """Reload a worker's local miner when its published version changes."""
+
     def __init__(self, redis, registry):
         self.redis, self.registry = redis, registry
         self.versions: dict[str, int] = {}

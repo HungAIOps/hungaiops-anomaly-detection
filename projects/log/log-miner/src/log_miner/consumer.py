@@ -1,10 +1,13 @@
 """Blocking Kafka consumer loop shared by both roles."""
+
 import logging
 import signal
 import time
 from collections import defaultdict
+
 from confluent_kafka import Consumer, KafkaException, Producer
 from redis.exceptions import RedisError
+
 from . import metrics
 from .learner import Learner
 from .models import LogRecord
@@ -18,15 +21,25 @@ logger = logging.getLogger(__name__)
 
 class ConsumerLoop:
     """Process bounded batches and acknowledge only after all outputs succeed."""
+
     def __init__(self, settings, registry, store):
         self.settings, self.registry, self.store = settings, registry, store
         learner = settings.role == "learner"
-        self.consumer = Consumer({"bootstrap.servers": settings.kafka_brokers,
-                                  "group.id": settings.learner_group if learner else settings.worker_group,
-                                  "enable.auto.commit": False, "enable.auto.offset.store": False,
-                                  "auto.offset.reset": "earliest"})
+        self.consumer = Consumer(
+            {
+                "bootstrap.servers": settings.kafka_brokers,
+                "group.id": settings.learner_group if learner else settings.worker_group,
+                "enable.auto.commit": False,
+                "enable.auto.offset.store": False,
+                "auto.offset.reset": "earliest",
+            }
+        )
         self.producer = None if learner else Producer({"bootstrap.servers": settings.kafka_brokers})
-        self.processor = Learner(settings, registry, store) if learner else Worker(settings, registry, store, self.producer)
+        self.processor = (
+            Learner(settings, registry, store)
+            if learner
+            else Worker(settings, registry, store, self.producer)
+        )
         self.sync = StateSync(store.client, registry)
         self.retirement = Retirement(store.client, registry, settings)
         self.batch: list = []
@@ -50,11 +63,15 @@ class ConsumerLoop:
                 self.delivery_errors.clear()
                 if self.producer:
                     # Attach delivery callbacks even if the caller passes only key and value.
-                    producer = self.producer
                     class CheckedProducer:
-                        def produce(inner, *args, **kwargs):
-                            producer.produce(*args, **kwargs, on_delivery=self.delivered)
-                    self.processor.producer = CheckedProducer()
+                        def __init__(self, producer, callback):
+                            self.producer = producer
+                            self.callback = callback
+
+                        def produce(self, *args, **kwargs):
+                            self.producer.produce(*args, **kwargs, on_delivery=self.callback)
+
+                    self.processor.producer = CheckedProducer(self.producer, self.delivered)
                 for message in self.batch:
                     if self.settings.role == "learner":
                         try:
@@ -75,7 +92,9 @@ class ConsumerLoop:
                 if self.producer:
                     remaining = self.producer.flush(30)
                     if remaining or self.delivery_errors:
-                        raise KafkaException(f"Miss delivery failed: {self.delivery_errors}, remaining={remaining}")
+                        raise KafkaException(
+                            f"Miss delivery failed: {self.delivery_errors}, remaining={remaining}"
+                        )
                 else:
                     self.processor.publish_versions()
                 for message in self.batch:
@@ -105,11 +124,15 @@ class ConsumerLoop:
 
     def run(self) -> None:
         """Consume until SIGTERM/SIGINT, flushing pending work on shutdown."""
+
         def stop(signum, frame):
             self.running = False
+
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
-        topic = self.settings.miss_topic if self.settings.role == "learner" else self.settings.raw_topic
+        topic = (
+            self.settings.miss_topic if self.settings.role == "learner" else self.settings.raw_topic
+        )
         self.consumer.subscribe([topic], on_assign=self.assign, on_revoke=self.revoke)
         last_batch = last_sync = last_sweep = time.monotonic()
         try:
@@ -122,14 +145,23 @@ class ConsumerLoop:
                         metrics.messages_consumed.inc()
                         self.batch.append(message)
                 now = time.monotonic()
-                if self.batch and (len(self.batch) >= self.settings.batch_size or now - last_batch >= self.settings.batch_seconds):
+                if self.batch and (
+                    len(self.batch) >= self.settings.batch_size
+                    or now - last_batch >= self.settings.batch_seconds
+                ):
                     self.flush()
                     last_batch = now
                 try:
-                    if self.settings.role == "worker" and now - last_sync >= self.settings.state_sync_interval_seconds:
+                    if (
+                        self.settings.role == "worker"
+                        and now - last_sync >= self.settings.state_sync_interval_seconds
+                    ):
                         self.sync.sync()
                         last_sync = now
-                    if self.settings.role == "learner" and now - last_sweep >= self.settings.retire_sweep_interval_seconds:
+                    if (
+                        self.settings.role == "learner"
+                        and now - last_sweep >= self.settings.retire_sweep_interval_seconds
+                    ):
                         self.retirement.sweep()
                         last_sweep = now
                 except RedisError:

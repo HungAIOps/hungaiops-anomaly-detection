@@ -1,5 +1,7 @@
 """Atomic metadata updates and batched Redis output."""
+
 from datetime import UTC, datetime
+
 from .models import LogRecord
 
 UPDATE = """
@@ -17,17 +19,29 @@ local first = redis.call('HGET', key, 'first_seen')
 local last = redis.call('HGET', key, 'last_seen')
 if not first or ts < first then redis.call('HSET', key, 'first_seen', ts) end
 if not last or ts > last then redis.call('HSET', key, 'last_seen', ts) end
-local levels = {UNKNOWN=0, TRACE=1, DEBUG=2, INFO=3, WARN=4, WARNING=4, ERROR=5, CRITICAL=6, FATAL=6}
+local levels = {UNKNOWN=0, TRACE=1, DEBUG=2, INFO=3, WARN=4,
+                WARNING=4, ERROR=5, CRITICAL=6, FATAL=6}
 local old = redis.call('HGET', key, 'level_max')
-if not old or tonumber(rank) > (levels[old] or 0) then redis.call('HSET', key, 'level_max', level) end
+if not old or tonumber(rank) > (levels[old] or 0) then
+  redis.call('HSET', key, 'level_max', level)
+end
 if exception ~= '' then redis.call('HSET', key, 'exception_class', exception) end
 redis.call('HINCRBY', key, 'count', 1)
 redis.call('HSET', key, 'status', 'active')
 redis.call('HDEL', key, 'retired_at', 'retired_reason')
 return 1
 """
-LEVELS = {"UNKNOWN": 0, "TRACE": 1, "DEBUG": 2, "INFO": 3, "WARN": 4,
-          "WARNING": 4, "ERROR": 5, "CRITICAL": 6, "FATAL": 6}
+LEVELS = {
+    "UNKNOWN": 0,
+    "TRACE": 1,
+    "DEBUG": 2,
+    "INFO": 3,
+    "WARN": 4,
+    "WARNING": 4,
+    "ERROR": 5,
+    "CRITICAL": 6,
+    "FATAL": 6,
+}
 
 
 def timestamp(value: datetime) -> str:
@@ -43,21 +57,37 @@ def bucket(value: datetime, seconds: int = 60) -> str:
 
 class RedisStore:
     """Queue counter and metadata writes in a Redis pipeline."""
+
     def __init__(self, client, settings):
         self.client, self.settings = client, settings
         self.update = client.register_script(UPDATE)
 
-    def record(self, pipe, record: LogRecord, cluster_id: int | None = None,
-               template: str = "", create: bool = False) -> None:
+    def record(
+        self,
+        pipe,
+        record: LogRecord,
+        cluster_id: int | None = None,
+        template: str = "",
+        create: bool = False,
+    ) -> None:
         """Queue one processed record; callers guarantee worker templates exist."""
         service = record.service
         label = bucket(record.timestamp, self.settings.bucket_seconds)
         counts = f"logminer:cnt:{service}:{label}"
         instances = f"logminer:inst:{service}:{label}"
         key = f"logminer:tpl:{service}:{cluster_id}" if cluster_id is not None else ""
-        self.update(keys=[key, f"logminer:hb:{service}"],
-                    args=[timestamp(record.timestamp), record.level, LEVELS.get(record.level, 0),
-                          int(create), template, record.exception_class or ""], client=pipe)
+        self.update(
+            keys=[key, f"logminer:hb:{service}"],
+            args=[
+                timestamp(record.timestamp),
+                record.level,
+                LEVELS.get(record.level, 0),
+                int(create),
+                template,
+                record.exception_class or "",
+            ],
+            client=pipe,
+        )
         pipe.hincrby(counts, "__total__", 1)
         if LEVELS.get(record.level, 0) >= 5:
             pipe.hincrby(counts, "__error__", 1)
@@ -73,6 +103,15 @@ class RedisStore:
 
     def event(self, pipe, record: LogRecord, result: dict) -> None:
         """Queue a template creation or change event."""
-        pipe.xadd("logminer:events", {"service": record.service, "cluster_id": result["cluster_id"],
-                  "template": result["template_mined"], "change_type": result["change_type"],
-                  "ts": timestamp(record.timestamp)}, maxlen=100000, approximate=True)
+        pipe.xadd(
+            "logminer:events",
+            {
+                "service": record.service,
+                "cluster_id": result["cluster_id"],
+                "template": result["template_mined"],
+                "change_type": result["change_type"],
+                "ts": timestamp(record.timestamp),
+            },
+            maxlen=100000,
+            approximate=True,
+        )

@@ -1,12 +1,25 @@
 from datetime import UTC, datetime
+
 from log_miner.normalizer import normalize
 from log_miner.redis_store import bucket
 
 
 def test_aliases_and_stack():
-    record, reason = normalize({"app": "svc", "severity": "error", "msg": "failed\n  at thing\nCaused by: ValueError" , "timestamp": 0})
+    record, reason = normalize(
+        {
+            "app": "svc",
+            "severity": "error",
+            "msg": "failed\n  at thing\nCaused by: ValueError",
+            "timestamp": 0,
+        }
+    )
     assert reason is None
-    assert (record.service, record.level, record.message, record.exception_class) == ("svc", "ERROR", "failed", "ValueError")
+    assert (record.service, record.level, record.message, record.exception_class) == (
+        "svc",
+        "ERROR",
+        "failed",
+        "ValueError",
+    )
     assert record.timestamp == datetime(1970, 1, 1, tzinfo=UTC)
 
 

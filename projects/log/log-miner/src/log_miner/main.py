@@ -1,10 +1,13 @@
 """Command line entry point."""
+
 import argparse
 import json
 import logging
 from pathlib import Path
+
 from prometheus_client import start_http_server
 from redis import Redis
+
 from .config import load_settings
 from .consumer import ConsumerLoop
 from .miner_registry import MinerRegistry
@@ -13,9 +16,16 @@ from .redis_store import RedisStore
 
 class JsonFormatter(logging.Formatter):
     """Format runtime diagnostics as JSON."""
+
     def format(self, record: logging.LogRecord) -> str:
-        return json.dumps({"level": record.levelname, "logger": record.name,
-                           "message": record.getMessage(), "time": self.formatTime(record)})
+        return json.dumps(
+            {
+                "level": record.levelname,
+                "logger": record.name,
+                "message": record.getMessage(),
+                "time": self.formatTime(record),
+            }
+        )
 
 
 def main() -> None:

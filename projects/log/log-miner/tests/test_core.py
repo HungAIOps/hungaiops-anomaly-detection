@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+
 import fakeredis
 from log_miner.config import Settings
 from log_miner.learner import Learner
@@ -16,13 +17,20 @@ def test_worker_learner_and_sync():
     store = RedisStore(redis, settings)
     learner_registry = MinerRegistry(redis, settings, False)
     worker_registry = MinerRegistry(redis, settings, True)
+
     class Producer:
-        def __init__(self): self.messages = []
-        def produce(self, topic, key, value): self.messages.append((topic, key, value))
+        def __init__(self):
+            self.messages = []
+
+        def produce(self, topic, key, value):
+            self.messages.append((topic, key, value))
+
     producer = Producer()
     worker = Worker(settings, worker_registry, store, producer)
     learner = Learner(settings, learner_registry, store)
-    record = LogRecord(timestamp=datetime.now(UTC), service="svc", level="ERROR", message="timeout from 10.0.0.1")
+    record = LogRecord(
+        timestamp=datetime.now(UTC), service="svc", level="ERROR", message="timeout from 10.0.0.1"
+    )
     pipe = redis.pipeline()
     worker.process(record, pipe)
     pipe.execute()
@@ -50,12 +58,20 @@ def test_monotonic_and_retirement():
     registry = MinerRegistry(redis, settings, False)
     learner = Learner(settings, registry, store)
     now = datetime.now(UTC)
-    record = LogRecord(timestamp=now - timedelta(seconds=30), service="svc", level="ERROR", message="hello world")
-    pipe = redis.pipeline(); learner.process(record, pipe); pipe.execute()
+    record = LogRecord(
+        timestamp=now - timedelta(seconds=30), service="svc", level="ERROR", message="hello world"
+    )
+    pipe = redis.pipeline()
+    learner.process(record, pipe)
+    pipe.execute()
     Retirement(redis, registry, settings).sweep()
     assert redis.hget("logminer:tpl:svc:1", "status") == b"retired"
-    pipe = redis.pipeline(); store.record(pipe, record.model_copy(update={"timestamp": now}), 1); pipe.execute()
-    pipe = redis.pipeline(); store.record(pipe, record, 1); pipe.execute()
+    pipe = redis.pipeline()
+    store.record(pipe, record.model_copy(update={"timestamp": now}), 1)
+    pipe.execute()
+    pipe = redis.pipeline()
+    store.record(pipe, record, 1)
+    pipe.execute()
     assert redis.hget("logminer:tpl:svc:1", "status") == b"active"
     assert redis.get("logminer:hb:svc") == redis.hget("logminer:tpl:svc:1", "last_seen")
 

@@ -1,8 +1,11 @@
 """Per-service Drain miners and Redis persistence."""
+
 import logging
+
 from drain3 import TemplateMiner
 from drain3.persistence_handler import PersistenceHandler
 from drain3.template_miner_config import TemplateMinerConfig
+
 from .config import Settings
 from .masking import load_masks
 
@@ -11,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 class RedisPersistence(PersistenceHandler):
     """Redis-backed state; read-only instances can never save."""
+
     def __init__(self, redis, key: str, readonly: bool = False):
         self.redis, self.key, self.readonly = redis, key, readonly
 
@@ -24,6 +28,7 @@ class RedisPersistence(PersistenceHandler):
 
 class MinerRegistry:
     """Own lazily initialized miners for a single role."""
+
     def __init__(self, redis, settings: Settings, readonly: bool):
         self.redis, self.settings, self.readonly = redis, settings, readonly
         self.miners: dict[str, TemplateMiner] = {}
@@ -41,10 +46,20 @@ class MinerRegistry:
             miner = TemplateMiner(persistence, cfg)
             if persistence.load_state():
                 drain = miner.drain
-                actual = (drain.sim_th, drain.log_cluster_depth, drain.max_children, drain.max_clusters)
+                actual = (
+                    drain.sim_th,
+                    drain.log_cluster_depth,
+                    drain.max_children,
+                    drain.max_clusters,
+                )
                 expected = (opts.sim_th, opts.depth, opts.max_children, opts.max_clusters)
                 if actual != expected:
-                    logger.warning("Existing Drain settings differ for service %s: state=%s configured=%s", service, actual, expected)
+                    logger.warning(
+                        "Existing Drain settings differ for service %s: state=%s configured=%s",
+                        service,
+                        actual,
+                        expected,
+                    )
             self.miners[service] = miner
         return self.miners[service]
 

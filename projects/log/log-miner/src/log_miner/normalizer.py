@@ -1,4 +1,5 @@
 """Tolerant input normalization and stack-trace extraction."""
+
 import json
 import re
 from datetime import UTC, datetime
@@ -34,9 +35,14 @@ def normalize(data: bytes | str | dict[str, Any]) -> tuple[LogRecord | None, str
             line.startswith((" ", "\t", "at ", "Caused by:", "Traceback")) for line in lines[1:]
         )
         match = _EXCEPTION.search(message) if stack else None
-        return LogRecord(timestamp=ts, service=service.strip(),
-                         level=str(obj.get("level") or obj.get("severity") or "UNKNOWN").upper(),
-                         message=lines[0] if stack else message, raw_message=message,
-                         pod=obj.get("pod"), exception_class=match.group(1) if match else None), None
+        return LogRecord(
+            timestamp=ts,
+            service=service.strip(),
+            level=str(obj.get("level") or obj.get("severity") or "UNKNOWN").upper(),
+            message=lines[0] if stack else message,
+            raw_message=message,
+            pod=obj.get("pod"),
+            exception_class=match.group(1) if match else None,
+        ), None
     except (ValueError, TypeError, OverflowError, UnicodeDecodeError):
         return None, "invalid_record"

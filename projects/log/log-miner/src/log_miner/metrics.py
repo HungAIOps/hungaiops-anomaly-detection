@@ -1,4 +1,5 @@
 """Prometheus instruments for both process roles."""
+
 from prometheus_client import Counter, Gauge, Histogram
 
 messages_consumed = Counter("messages_consumed_total", "Consumed Kafka messages")

@@ -1,9 +1,11 @@
 """Compose smoke test; run with LOGMINER_INTEGRATION=1 and two workers."""
+
 import json
 import os
 import time
 import uuid
 from datetime import UTC, datetime
+
 import pytest
 
 pytestmark = pytest.mark.integration
@@ -14,11 +16,18 @@ def test_two_workers_share_template_ids():
         pytest.skip("requires the running compose stack with two workers")
     from confluent_kafka import Producer
     from redis import Redis
+
     redis = Redis.from_url(os.getenv("LOGMINER_REDIS_URL", "redis://localhost:6379/0"))
-    producer = Producer({"bootstrap.servers": os.getenv("LOGMINER_KAFKA_BROKERS", "localhost:9092")})
+    producer = Producer(
+        {"bootstrap.servers": os.getenv("LOGMINER_KAFKA_BROKERS", "localhost:9092")}
+    )
     service = f"integration-{uuid.uuid4().hex}"
-    record = {"timestamp": datetime.now(UTC).isoformat(), "service": service,
-              "level": "ERROR", "message": "integration stable example"}
+    record = {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "service": service,
+        "level": "ERROR",
+        "message": "integration stable example",
+    }
     for partition in (0, 1):
         producer.produce("raw-logs", partition=partition, value=json.dumps(record))
     assert producer.flush(20) == 0

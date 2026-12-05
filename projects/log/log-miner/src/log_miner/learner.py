@@ -1,10 +1,12 @@
 """Learner slow path."""
+
 from . import metrics
 from .models import LogRecord
 
 
 class Learner:
     """Single writer of service template state and template definitions."""
+
     def __init__(self, settings, registry, store):
         self.settings, self.registry, self.store = settings, registry, store
         self.changed: set[str] = set()

@@ -1,6 +1,6 @@
 """Exercise service similarity thresholds against representative log lines."""
-import pytest
 
+import pytest
 from log_miner.config import Settings
 from log_miner.miner_registry import MinerRegistry
 

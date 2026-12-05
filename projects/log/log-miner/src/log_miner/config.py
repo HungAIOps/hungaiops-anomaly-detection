@@ -1,4 +1,5 @@
 """Configuration shared by both roles."""
+
 from pathlib import Path
 from typing import Literal
 
@@ -9,6 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class DrainSettings(BaseModel):
     """Drain tree settings for one service."""
+
     sim_th: float = Field(default=0.4, ge=0, le=1)
     depth: int = Field(default=4, ge=3)
     max_children: int = Field(default=100, ge=1)
@@ -17,6 +19,7 @@ class DrainSettings(BaseModel):
 
 class Settings(BaseSettings):
     """Runtime settings; environment values use the LOGMINER_ prefix."""
+
     model_config = SettingsConfigDict(env_prefix="LOGMINER_", extra="ignore")
     role: Literal["worker", "learner"] = "worker"
     kafka_brokers: str = "localhost:9092"
@@ -42,7 +45,9 @@ class Settings(BaseSettings):
 
     def drain_for(self, service: str) -> DrainSettings:
         """Merge service overrides with global settings."""
-        return DrainSettings.model_validate(self.drain.model_dump() | self.service_overrides.get(service, {}))
+        return DrainSettings.model_validate(
+            self.drain.model_dump() | self.service_overrides.get(service, {})
+        )
 
 
 def load_settings(path: Path | None = None, role: str | None = None) -> Settings:
@@ -52,6 +57,7 @@ def load_settings(path: Path | None = None, role: str | None = None) -> Settings
     defaults = Settings(**values)
     env = Settings()
     import os
+
     for name in Settings.model_fields:
         if f"LOGMINER_{name.upper()}" in os.environ:
             setattr(defaults, name, getattr(env, name))

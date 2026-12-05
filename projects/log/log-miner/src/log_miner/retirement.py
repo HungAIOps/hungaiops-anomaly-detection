@@ -1,6 +1,8 @@
 """Retire inactive and evicted registry entries without deleting state."""
+
 import logging
 from datetime import UTC, datetime, timedelta
+
 from . import metrics
 from .redis_store import timestamp
 
@@ -17,6 +19,7 @@ return 1
 
 class Retirement:
     """Reconcile Redis registry with the learner's live clusters."""
+
     def __init__(self, redis, registry, settings):
         self.redis, self.registry, self.settings = redis, registry, settings
         self.retire = redis.register_script(RETIRE)
@@ -35,4 +38,6 @@ class Retirement:
                     metrics.retired_templates.labels(service, reason).inc()
                     if reason == "evicted":
                         metrics.evicted_templates.labels(service).inc()
-                        logger.warning("Drain cluster evicted: service=%s cluster=%s", service, cluster_id)
+                        logger.warning(
+                            "Drain cluster evicted: service=%s cluster=%s", service, cluster_id
+                        )
